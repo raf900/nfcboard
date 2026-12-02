@@ -70,8 +70,7 @@ mid = B / 2
 # wires first (under the parts)
 wire = 'stroke="%s" stroke-width="3" fill="none" stroke-linecap="round" class="wire"' % GREEN
 readers = [(mid, 70), (B - 70, mid), (mid, B - 70), (70, mid)]
-screens_at = []    # screens left out of the drawing for now (were at the ends of one diagonal)
-for rx, ry in readers + screens_at:
+for rx, ry in readers:
     a, b = p(mid, mid, 0, L3), p(rx, ry, 0, L3)
     el.append(f'<line x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" {wire}/>')
 # readers: navy pad like the chip, with a cream antenna loop
@@ -90,24 +89,6 @@ for i in range(5):
         el.append(poly(rect(mid + x0, mid + y0, mid + x1, mid + y1, L3), CREAM, NAVY, 0.8))
 el.append(poly(rect(mid - ch, mid - ch, mid + ch, mid + ch, L3), NAVY))
 el.append(poly(rect(mid - 24, mid - 24, mid + 24, mid + 24, L3), "none", CREAM, 2))
-# screens: two back to back, standing on the diagonal near each end; plane along (-1, 1)
-SW, SH = 71.0, 53.0
-for sx, sy in screens_at:
-    u = (-1 / math.sqrt(2), 1 / math.sqrt(2))
-    x0, y0 = sx - u[0] * SW / 2, sy - u[1] * SW / 2
-    x1, y1 = sx + u[0] * SW / 2, sy + u[1] * SW / 2
-    base = 6
-    el.append(poly([p(x0, y0, 0, L3), p(x1, y1, 0, L3), p(x1, y1, base + SH, L3), p(x0, y0, base + SH, L3)], NAVY))
-    m = 5
-    ix0, iy0 = x0 + u[0] * m, y0 + u[1] * m
-    ix1, iy1 = x1 - u[0] * m, y1 - u[1] * m
-    el.append(poly([p(ix0, iy0, base + m, L3), p(ix1, iy1, base + m, L3),
-                    p(ix1, iy1, base + SH - m, L3), p(ix0, iy0, base + SH - m, L3)], GREEN))
-    # tiny suit marks on the screen
-    cx, cy = p(sx, sy, base + SH / 2, L3)
-    el.append(f'<text x="{cx:.1f}" y="{cy + 4:.1f}" text-anchor="middle" font-size="12" fill="{CREAM}" '
-              f'font-family="Segoe UI Symbol, DejaVu Sans, sans-serif">&#9824;&#9829;</text>')
-
 groups['elec'] = el; el = []
 # ---- 2. frame: a solid border all round, and a honeycomb filling the whole inside
 wb = 16.0          # border width (mm)
@@ -149,18 +130,84 @@ for (x0, y0, x1, y1) in [(mid - 45, 40, mid + 45, 170), (mid - 45, B - 170, mid 
                          (40, mid - 45, 170, mid + 45), (B - 170, mid - 45, B - 40, mid + 45)]:
     el.append(poly(rect(x0, y0, x1, y1, L1), "none", CREAM, 1.5, ' stroke-dasharray="5 5" opacity="0.6"'))
 
+# screens: two pairs, one near each end of the diagonal from (B, 0) to (0, B), as in the 3D design
+# (screen module 70 x 48 x 7 mm, display window 58 x 30, 6 mm from sides and top, 12 mm from the hinge end).
+# Each pair sits in a box in the top panel with a 20 mm strip between the two screens. Closed, a screen
+# lies face down, flush with the panel; opening the board flips it up until it stands, leaning back 10 deg,
+# back to back with its partner. The page redraws them for every slider position (same maths in the
+# page script); the drawing here shows them standing, as in the fully open board.
+SCR = {"W": 70.0, "L": 48.0, "T": 8.0, "G": 10.0, "HOLE": (38.6, 70.4), "MAX": 100.0}
+SCREEN_AT = [(B - 85.0, 85.0), (85.0, B - 85.0)]       # pair centres, 120 mm from the corner along the diagonal
+U = (-1 / math.sqrt(2), 1 / math.sqrt(2))               # along the diagonal (hinge direction)
+N = (1 / math.sqrt(2), 1 / math.sqrt(2))                # across it (the way each screen faces)
+
+
+def leaf_svg(cx, cy, sd, a_deg):
+    """one screen: a small box hinged at the strip edge, turned up by a_deg (0 = lying face down)."""
+    W, L, T, G = SCR["W"], SCR["L"], SCR["T"], SCR["G"]
+    a = math.radians(a_deg)
+    n = (N[0] * sd, N[1] * sd)
+    er = (n[0] * math.cos(a), n[1] * math.cos(a), math.sin(a))          # along the screen, away from hinge
+    et = (-n[0] * math.sin(a), -n[1] * math.sin(a), math.cos(a))        # from display face to back
+    h = (cx + n[0] * G, cy + n[1] * G, 0.0)
+
+    def pt(s, r, t):
+        return p(h[0] + U[0] * s + er[0] * r + et[0] * (t - T),
+                 h[1] + U[1] * s + er[1] * r + et[1] * (t - T),
+                 er[2] * r + et[2] * (t - T))
+
+    def seen(v):                                                         # viewer looks along (-1, -1, -1)
+        return v[0] + v[1] + v[2] > 1e-6
+    out = []
+    w = W / 2
+    faces = [((0, 0, -1), [(-w, 0, 0), (w, 0, 0), (w, L, 0), (-w, L, 0)], NAVY, "disp"),
+             ((0, 0, 1), [(-w, 0, T), (w, 0, T), (w, L, T), (-w, L, T)], "#24405E", ""),
+             ((0, 1, 0), [(-w, L, 0), (w, L, 0), (w, L, T), (-w, L, T)], "#0B1B2C", ""),
+             ((0, -1, 0), [(-w, 0, 0), (w, 0, 0), (w, 0, T), (-w, 0, T)], "#0B1B2C", ""),
+             ((1, 0, 0), [(w, 0, 0), (w, L, 0), (w, L, T), (w, 0, T)], "#1A3350", ""),
+             ((-1, 0, 0), [(-w, 0, 0), (-w, L, 0), (-w, L, T), (-w, 0, T)], "#1A3350", "")]
+    for (ns, nr, nt), q, fill, kind in faces:
+        v = (U[0] * ns + er[0] * nr + et[0] * nt, U[1] * ns + er[1] * nr + et[1] * nt, er[2] * nr + et[2] * nt)
+        if not seen(v):
+            continue
+        out.append(poly([pt(*c) for c in q], fill))
+        if kind == "disp":     # lit display window with two score lines
+            out.append(poly([pt(-29, 12, 0), pt(29, 12, 0), pt(29, 42, 0), pt(-29, 42, 0)], "#2C8A68"))
+            for r0, s1 in ((33, 14), (22, 4)):
+                out.append(poly([pt(-22, r0, 0), pt(s1, r0, 0), pt(s1, r0 + 4, 0), pt(-22, r0 + 4, 0)], CREAM))
+    return "".join(out)
+
+
+geo = {"S": S, "OX": OX, "OY": OY, "C30": C30, "S30": S30, "U": U, "N": N, **SCR,
+       "at": SCREEN_AT, "col": {"navy": NAVY, "cream": CREAM, "lit": "#2C8A68"}}
+import json
+scr = [f"<g class=\"screens\" data-geo='{json.dumps(geo, separators=(',', ':'))}'>"]
+for i, (cx, cy) in enumerate(SCREEN_AT):
+    hw, hn = SCR["HOLE"]
+    hole = [p(cx + U[0] * s + N[0] * m, cy + U[1] * s + N[1] * m) for s, m in ((-hw, -hn), (hw, -hn), (hw, hn), (-hw, hn))]
+    scr.append(poly(hole, "#0E3A2B"))
+    strip = [p(cx + U[0] * s + N[0] * m, cy + U[1] * s + N[1] * m) for s, m in ((-hw, -SCR["G"]), (hw, -SCR["G"]), (hw, SCR["G"]), (-hw, SCR["G"]))]
+    scr.append(poly(strip, GREEN))
+    for sd in (-1, 1):            # the far screen first, then the near one
+        scr.append(f'<g class="leaf" data-c="{i}" data-sd="{sd}">' + leaf_svg(cx, cy, sd, SCR["MAX"]) + "</g>")
+scr.append("</g>")
+el.append("".join(scr))
+
 groups['top'] = el
 
 # ---- labels, alternating right / left so the board itself sits in the middle of the drawing;
 # they travel with their layer. Long names are split over two lines.
-NAMES = {"top": ("Top panel",), "frame": ("Frame",), "elec": ("Circuit",), "bottom": ("Bottom panel",)}
-SIDE = {"top": "r", "frame": "l", "elec": "r", "bottom": "l"}
+NAMES = {"scr": ("Screens",), "top": ("Top panel",), "frame": ("Frame",), "elec": ("Circuit",), "bottom": ("Bottom panel",)}
+SIDE = {"scr": "l", "top": "r", "frame": "l", "elec": "r", "bottom": "l"}
 LABEL_SPACE = 270            # room for labels on each side of the board (drawing units)
 rx, _ = p(B, 0)
 lx, _ = p(0, B)
 labels = {}
 for key, lines in NAMES.items():
-    if key == "elec":                  # no outline on this layer: point at the right-hand card reader
+    if key == "scr":                   # point at the left-hand pair of screens
+        ax, ay = p(SCREEN_AT[1][0] - 10, SCREEN_AT[1][1] + 10, 40)
+        tx, anchor, lx2 = lx - 40, "end", lx - 30
+    elif key == "elec":                  # no outline on this layer: point at the right-hand card reader
         ax, ay = p(B - 70 + 34, mid)
         tx, anchor, lx2 = rx + 40, "start", rx + 30
     elif SIDE[key] == "r":
@@ -211,6 +258,7 @@ thick = (f'<g class="thick"><line x1="{mx:.1f}" y1="{y_top:.1f}" x2="{mx:.1f}" y
          f'<line x1="{mx - 7:.1f}" y1="{y_bot:.1f}" x2="{mx + 7:.1f}" y2="{y_bot:.1f}" stroke="{NAVY}" stroke-width="1.5" opacity="0.5"/>'
          f'<text x="{mx + 18:.1f}" y="{(y_top + y_bot) / 2:.1f}" dy="0.35em" font-size="24" font-weight="600" fill="{NAVY}">15 mm thickness</text></g>')
 css.append("#board-svg .thick{opacity:clamp(0,calc((.3 - var(--open)) * 5),1);transition:opacity .2s}")
+labels["top"] += labels.pop("scr").replace('class="lab"', 'class="lab scr-lab"')
 body = thick + "".join(f'<g class="layer {k}">' + "".join(groups[k]) + labels[k] + "</g>" for k in order)
 svg = (f'<svg id="board-svg" xmlns="http://www.w3.org/2000/svg" viewBox="{vb}" role="img" '
        f'font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">'
